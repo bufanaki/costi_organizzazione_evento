@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Planner costi evento – V3</title>
+<!-- React (UMD) -->
+<script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<!-- Tailwind CSS -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css">
+<!-- Export libs -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.1/dist/jspdf.plugin.autotable.min.js"></script>
+</head>
+<body class="bg-gray-100">
+<div id="root"></div>
+
+<script type="text/babel">
+// === DATASET ===
+const COST_DATA = [
+  { key: "LOCATION/SALA", values: {100:{min:800,max:1500},300:{min:1500,max:3000},500:{min:2500,max:5000},1000:{min:5000,max:10000}} },
+  { key: "CATERING/APERITIVO", values: {100:{min:1000,max:2000},300:{min:4500,max:6000},500:{min:7500,max:12500},1000:{min:20000,max:35000}} },
+  { key: "AUDIO/VIDEO/LUCI", values: {100:{min:500,max:800},300:{min:1000,max:2000},500:{min:1500,max:3000},1000:{min:3000,max:6000}} },
+  { key: "SPEAKER/RELATORI", values: {100:{min:1000,max:3000},300:{min:2000,max:5000},500:{min:3000,max:8000},1000:{min:5000,max:15000}} },
+  { key: "MATERIALI/GADGET", values: {100:{min:300,max:500},300:{min:900,max:1500},500:{min:1500,max:2500},1000:{min:3000,max:5000}} },
+  { key: "MARKETING/PROMO", values: {100:{min:200,max:500},300:{min:500,max:1200},500:{min:800,max:2000},1000:{min:1500,max:4000}} },
+  { key: "STAFF/HOSTESS", values: {100:{min:300,max:600},300:{min:600,max:1200},500:{min:1000,max:2000},1000:{min:2000,max:4000}} },
+  { key: "SICUREZZA", values: {100:{min:200,max:400},300:{min:400,max:800},500:{min:600,max:1200},1000:{min:1200,max:2500}} },
+  { key: "REGISTRAZIONE/CHECK-IN", values: {100:{min:100,max:300},300:{min:200,max:500},500:{min:300,max:700},1000:{min:500,max:1200}} },
+  { key: "MATERIALE INFORMATIVO", values: {100:{min:150,max:300},300:{min:300,max:600},500:{min:500,max:1000},1000:{min:800,max:1500}} },
+  { key: "PULIZIE EXTRA", values: {100:{min:100,max:200},300:{min:200,max:400},500:{min:300,max:600},1000:{min:500,max:1000}} },
+  { key: "ASSICURAZIONE EVENTO", values: {100:{min:150,max:300},300:{min:250,max:500},500:{min:400,max:700},1000:{min:600,max:1200}} },
+  { key: "GESTIONE/COORDINAMENTO", values: {100:{min:500,max:1000},300:{min:1000,max:2000},500:{min:1500,max:3000},1000:{min:2500,max:5000}} },
+];
+const BANDS = [100,300,500,1000];
+const eur = n => n.toLocaleString("it-IT",{style:"currency",currency:"EUR",maximumFractionDigits:0});
+
+function App(){
+  const [band,setBand] = React.useState(300);
+  const [serviceCost,setServiceCost] = React.useState(500);
+  const [enabled,setEnabled] = React.useState(()=>Object.fromEntries(COST_DATA.map(r=>[r.key,true])));
+  const [modeByItem,setModeByItem] = React.useState(()=>Object.fromEntries(COST_DATA.map(r=>[r.key,"AVG"])));
+  const [showOnlyActive,setShowOnlyActive] = React.useState(false);
+
+  const setAllModes = m => setModeByItem(Object.fromEntries(COST_DATA.map(r=>[r.key,m])));
+  const toggleAll = v => setEnabled(Object.fromEntries(COST_DATA.map(r=>[r.key,v])));
+
+  const breakdown = React.useMemo(()=>COST_DATA.map(r=>{
+    const v = r.values[band]; const avg = (v.min+v.max)/2; const mode = modeByItem[r.key] || "AVG";
+    const pick = mode==="MIN"?v.min:mode==="MAX"?v.max:avg;
+    return { key:r.key, selected:!!enabled[r.key], min:v.min, max:v.max, avg, mode, value: enabled[r.key] ? pick : 0 };
+  }),[band,enabled,modeByItem]);
+
+  const total = breakdown.reduce((s,r)=>s+r.value,0);
+  const cat = breakdown.find(r=>r.key==="CATERING/APERITIVO");
+  const catVal = cat && cat.selected ? cat.value : 0;
+  const incTot = total>0 ? (serviceCost/total*100) : 0;
+  const incCat = catVal>0 ? (serviceCost/catVal*100) : NaN;
+
+  const exportExcel = ()=>{
+    const rows = breakdown.map(r=>({Includi:r.selected?"Sì":"No",Voce:r.key,Modalità:r.mode,MIN:r.min,MAX:r.max,Media:Math.round(r.avg),Valore:Math.round(r.value)}));
+    rows.push({}); rows.push({Voce:"Totale costi evento",Valore:Math.round(total)});
+    rows.push({Voce:"Costo servizio (tuo)",Valore:Math.round(serviceCost)});
+    rows.push({Voce:"Incidenza su TOTALE",Valore:incTot.toFixed(1)+"%"});
+    rows.push({Voce:"Incidenza su CATERING",Valore:isNaN(incCat)?"—":incCat.toFixed(1)+"%"});
+    const ws = XLSX.utils.json_to_sheet(rows); const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,`Budget_${band}pax`); XLSX.writeFile(wb,`Budget_evento_${band}pax.xlsx`);
+  };
+
+  const exportPDF = ()=>{
+    const { jsPDF } = window.jspdf; const doc = new jsPDF({unit:"pt",format:"a4"});
+    doc.setFontSize(14); doc.text(`Planner costi evento - fascia ${band} pax`,40,40);
+    doc.autoTable({
+      startY:60, head:[["Includi","Voce","Modalità","MIN","MAX","Media","Valore"]],
+      body:breakdown.map(r=>[r.selected?"Sì":"No",r.key,r.mode,eur(r.min),eur(r.max),eur(Math.round(r.avg)),eur(Math.round(r.value))]),
+      styles:{fontSize:9}, headStyles:{fillColor:[229,231,235]}
+    });
+    let y = doc.lastAutoTable.finalY + 20; doc.setFontSize(12);
+    doc.text(`Totale costi evento: ${eur(Math.round(total))}`,40,y);
+    y+=16; doc.text(`Costo servizio (tuo): ${eur(Math.round(serviceCost))}`,40,y);
+    y+=16; doc.text(`Incidenza su TOTALE: ${incTot.toFixed(1)}%`,40,y);
+    y+=16; doc.text(`Incidenza su CATERING: ${isNaN(incCat)?"—":incCat.toFixed(1)+"%"}`,40,y);
+    doc.save(`Budget_evento_${band}pax.pdf`);
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl p-6 space-y-6">
+      {/* Header */}
+      <div className="rounded-3xl border p-5 bg-gradient-to-r from-indigo-50 via-purple-50 to-pink-50 shadow-sm">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight">Planner costi evento</h1>
+            <p className="text-sm opacity-70">Scegli fascia e modalità per voce (MIN / MEDIA / MAX). Inserisci il tuo costo e guarda subito l'incidenza.</p>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={exportExcel} className="rounded-xl px-3 py-2 border bg-white hover:shadow-sm">Esporta Excel</button>
+            <button onClick={exportPDF} className="rounded-xl px-3 py-2 border bg-white hover:shadow-sm">Esporta PDF</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Controls */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="rounded-2xl border p-4 bg-white">
+          <label className="block text-sm font-medium mb-1">Fascia partecipanti</label>
+          <select className="w-full rounded-xl border p-2" value={band} onChange={e=>setBand(parseInt(e.target.value))}>
+            {BANDS.map(b=> <option key={b} value={b}>{b} persone</option>)}
+          </select>
+        </div>
+        <div className="rounded-2xl border p-4 bg-white">
+          <label className="block text-sm font-medium mb-1">Costo del mio servizio</label>
+          <input type="number" className="w-full rounded-xl border p-2" value={serviceCost} onChange={e=>setServiceCost(parseFloat(e.target.value||"0"))} min={0} step={50}/>
+        </div>
+        <div className="rounded-2xl border p-4 bg-white flex flex-col gap-2">
+          <div className="flex gap-2">
+            <button className="flex-1 rounded-xl border p-2 hover:bg-gray-50" onClick={()=>toggleAll(true)}>Seleziona tutto</button>
+            <button className="flex-1 rounded-xl border p-2 hover:bg-gray-50" onClick={()=>toggleAll(false)}>Azzera tutto</button>
+          </div>
+          <div className="flex gap-2">
+            <button className="flex-1 rounded-xl border p-2 hover:bg-gray-50" onClick={()=>setAllModes("MIN")}>Tutte MIN</button>
+            <button className="flex-1 rounded-xl border p-2 hover:bg-gray-50" onClick={()=>setAllModes("AVG")}>Tutte MEDIA</button>
+            <button className="flex-1 rounded-xl border p-2 hover:bg-gray-50" onClick={()=>setAllModes("MAX")}>Tutte MAX</button>
+          </div>
+        </div>
+      </div>
+
+      {/* TOP Summary */}
+      <div className="sticky top-2 z-10 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="rounded-2xl border p-4 bg-indigo-600 text-white shadow">
+            <div className="text-sm opacity-90">Fascia selezionata</div>
+            <div className="text-2xl font-semibold">{band} pax</div>
+          </div>
+          <div className="rounded-2xl border p-4 bg-emerald-600 text-white shadow">
+            <div className="text-sm opacity-90">Totale costi evento</div>
+            <div className="text-2xl font-semibold">{eur(Math.round(total))}</div>
+          </div>
+          <div className="rounded-2xl border p-4 bg-sky-600 text-white shadow">
+            <div className="text-sm opacity-90">Costo servizio (tuo)</div>
+            <div className="text-2xl font-semibold">{eur(Math.round(serviceCost))}</div>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border p-4 bg-rose-600 text-white shadow">
+            <div className="text-sm opacity-90">Incidenza su TOTALE</div>
+            <div className="text-2xl font-semibold">{total>0? `${incTot.toFixed(1)}%` : "—"}</div>
+          </div>
+          <div className="rounded-2xl border p-4 bg-amber-100 shadow">
+            <div className="text-sm opacity-80">Incidenza su CATERING</div>
+            <div className="text-2xl font-semibold">{isNaN(incCat)? "—" : `${incCat.toFixed(1)}%`}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 mt-2">
+          <input type="checkbox" id="showActive" checked={showOnlyActive} onChange={e=>setShowOnlyActive(e.target.checked)} />
+          <label htmlFor="showActive" className="text-sm">Mostra solo voci attive</label>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="rounded-3xl border overflow-hidden bg-white">
+        <table className="w-full text-sm">
+          <thead className="bg-indigo-50">
+            <tr>
+              <th className="text-left p-3">Includi</th>
+              <th className="text-left p-3">Voce di costo</th>
+              <th className="text-right p-3">MIN</th>
+              <th className="text-right p-3">Media</th>
+              <th className="text-right p-3">MAX</th>
+              <th className="text-center p-3">Scelta</th>
+              <th className="text-right p-3">Valore</th>
+            </tr>
+          </thead>
+          <tbody>
+            {breakdown.filter(r=>!showOnlyActive || r.selected).map((r,i)=>(
+              <tr key={r.key} className={i%2?"bg-white":"bg-gray-50/60"}>
+                <td className="p-3 align-middle">
+                  <input type="checkbox" checked={r.selected} onChange={e=>setEnabled(prev=>({...prev,[r.key]:e.target.checked}))}/>
+                </td>
+                <td className="p-3 align-middle font-medium">{r.key}</td>
+                <td className="p-3 align-middle text-right">{eur(r.min)}</td>
+                <td className="p-3 align-middle text-right">{eur(r.avg)}</td>
+                <td className="p-3 align-middle text-right">{eur(r.max)}</td>
+                <td className="p-3 align-middle">
+                  <div className="inline-flex rounded-xl border overflow-hidden">
+                    {["MIN","AVG","MAX"].map(m=>(
+                      <button key={m} onClick={()=>setModeByItem(prev=>({...prev,[r.key]:m}))} className={`px-2 py-1 text-xs ${modeByItem[r.key]===m?"bg-indigo-600 text-white":"bg-white hover:bg-indigo-50"}`}>{m}</button>
+                    ))}
+                  </div>
+                </td>
+                <td className="p-3 align-middle text-right font-medium">{eur(r.value)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>, document.getElementById('root'));
+</script>
+</body>
+</html>
